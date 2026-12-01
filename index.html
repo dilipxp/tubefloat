@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TubeFloat</title>
+<style>
+  :root {
+    --bg: #0f1115; --card: #171a21; --line: #262b36; --text: #e8eaf0; --muted: #8b93a7;
+    --accent: #ff3b3b; --accent2: #ff6b6b; --chip: #1f2430;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; display: grid; place-items: center; padding: 24px 16px; }
+  main { width: 100%; max-width: 560px; }
+  h1 { font-size: 28px; margin: 0 0 4px; letter-spacing: -0.02em; }
+  h1 span { color: var(--accent); }
+  .sub { color: var(--muted); margin: 0 0 22px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  label { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); display: block; margin: 0 0 8px; }
+  input[type=text] { width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line);
+         background: #0c0e12; color: var(--text); font-size: 15px; outline: none; }
+  input[type=text]:focus { border-color: var(--accent); }
+  .hint { font-size: 13px; color: var(--muted); min-height: 20px; margin: 8px 0 16px; }
+  .hint.ok { color: #5fd38d; } .hint.bad { color: var(--accent2); }
+  .sizes { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+  .sizes button { background: var(--chip); color: var(--text); border: 1px solid var(--line); border-radius: 999px;
+         padding: 7px 12px; font-size: 13px; cursor: pointer; }
+  .sizes button[aria-pressed=true] { border-color: var(--accent); background: #2a1719; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  .go { flex: 1 1 200px; padding: 13px; border-radius: 10px; border: 0; font-size: 15px; font-weight: 600; cursor: pointer; }
+  .go.primary { background: var(--accent); color: #fff; }
+  .go.secondary { background: var(--chip); color: var(--text); border: 1px solid var(--line); }
+  .go:disabled { opacity: .4; cursor: not-allowed; }
+  .recent { margin-top: 20px; }
+  .recent ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+  .recent li button { width: 100%; text-align: left; background: transparent; border: 1px solid var(--line); color: var(--text);
+         border-radius: 8px; padding: 8px 10px; cursor: pointer; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .recent li button:hover { border-color: var(--accent); }
+  .tips { color: var(--muted); font-size: 13px; margin-top: 20px; }
+  .tips b { color: var(--text); font-weight: 600; }
+  kbd { background: var(--chip); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Tube<span>Float</span></h1>
+  <p class="sub">A video-only YouTube window that floats over VS Code.</p>
+
+  <div class="card">
+    <label for="url">YouTube link</label>
+    <input id="url" type="text" placeholder="Paste a youtube.com, youtu.be, shorts or playlist link" autocomplete="off" autofocus>
+    <div id="hint" class="hint"></div>
+
+    <label>Window size</label>
+    <div class="sizes" id="sizes"></div>
+
+    <div class="row">
+      <button class="go primary" id="pip" disabled title="Always-on-top window (Chrome / Edge)">Float on top</button>
+      <button class="go secondary" id="pop" disabled title="Regular popup window">Popup window</button>
+    </div>
+
+    <div class="recent" id="recentBox" hidden>
+      <label>Recent</label>
+      <ul id="recent"></ul>
+    </div>
+  </div>
+
+  <p class="tips">
+    <b>Float on top</b> stays above every window, so VS Code can be full screen underneath. Drag a corner to shrink it as small as you like.<br>
+    <b>Popup window</b> is a plain window with no address bar or tabs. Use it if your browser has no Float on top.<br>
+    Press <kbd>Enter</kbd> to float. Shorts pick a tall phone size on their own.
+  </p>
+</main>
+
+<script>
+  const SIZES = [
+    { id: 'tiny',   label: 'Tiny 320×180',   w: 320, h: 180 },
+    { id: 'small',  label: 'Small 426×240',  w: 426, h: 240 },
+    { id: 'medium', label: 'Medium 640×360', w: 640, h: 360 },
+    { id: 'phone',  label: 'Phone 270×480',  w: 270, h: 480 },
+  ];
+  const $ = s => document.querySelector(s);
+  const input = $('#url'), hint = $('#hint'), pipBtn = $('#pip'), popBtn = $('#pop');
+  let size = load('tf.size', 'small'), current = null, sizeTouched = false;
+
+  function load(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }
+  function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+
+  // Parse every common YouTube link form into { v, list, t, shorts }.
+  function parse(raw) {
+    raw = raw.trim();
+    if (!raw) return null;
+    if (/^[\w-]{11}$/.test(raw)) return { v: raw };
+    let u;
+    try { u = new URL(/^https?:\/\//i.test(raw) ? raw : 'https://' + raw); } catch { return null; }
+    const host = u.hostname.replace(/^(www|m|music)\./, '');
+    let v = null, shorts = false;
+    if (host === 'youtu.be') v = u.pathname.slice(1).split('/')[0];
+    else if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+      const m = u.pathname.match(/^\/(shorts|live|embed|v)\/([\w-]{11})/);
+      if (m) { v = m[2]; shorts = m[1] === 'shorts'; }
+      else v = u.searchParams.get('v');
+    } else return null;
+    const list = u.searchParams.get('list');
+    if (v && !/^[\w-]{11}$/.test(v)) v = null;
+    if (!v && !list) return null;
+    return { v, list, t: toSeconds(u.searchParams.get('t') || u.searchParams.get('start')), shorts };
+  }
+  function toSeconds(t) {
+    if (!t) return null;
+    if (/^\d+s?$/.test(t)) return parseInt(t, 10);
+    const m = t.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
+    return m ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : null;
+  }
+  function playerUrl(info) {
+    const q = new URLSearchParams();
+    if (info.v) q.set('v', info.v);
+    if (info.list) q.set('list', info.list);
+    if (info.t) q.set('t', info.t);
+    return new URL('player.html?' + q, location.href).href;
+  }
+
+  function renderSizes() {
+    const box = $('#sizes'); box.innerHTML = '';
+    for (const s of SIZES) {
+      const b = document.createElement('button');
+      b.textContent = s.label; b.setAttribute('aria-pressed', s.id === size);
+      b.onclick = () => { size = s.id; sizeTouched = true; save('tf.size', size); renderSizes(); };
+      box.appendChild(b);
+    }
+  }
+
+  function update() {
+    current = parse(input.value);
+    const ok = !!current;
+    pipBtn.disabled = popBtn.disabled = !ok;
+    if (!input.value.trim()) { hint.textContent = ''; hint.className = 'hint'; return; }
+    hint.className = 'hint ' + (ok ? 'ok' : 'bad');
+    hint.textContent = ok
+      ? (current.v ? `Video ${current.v}` : 'Playlist') + (current.list && current.v ? ' + playlist' : '') + (current.t ? ` from ${current.t}s` : '') + (current.shorts ? ' (Short)' : '')
+      : "That doesn't look like a YouTube link.";
+    if (ok && current.shorts && !sizeTouched && size !== 'phone') { size = 'phone'; renderSizes(); }
+  }
+
+  function remember(raw) {
+    const list = load('tf.recent', []).filter(x => x !== raw);
+    list.unshift(raw); save('tf.recent', list.slice(0, 6)); renderRecent();
+  }
+  function renderRecent() {
+    const list = load('tf.recent', []), ul = $('#recent');
+    $('#recentBox').hidden = !list.length; ul.innerHTML = '';
+    for (const r of list) {
+      const li = document.createElement('li'), b = document.createElement('button');
+      b.textContent = r; b.onclick = () => { input.value = r; update(); };
+      li.appendChild(b); ul.appendChild(li);
+    }
+  }
+
+  let pipWin = null;
+  async function floatOnTop() {
+    if (!current) return;
+    if (!('documentPictureInPicture' in window)) {
+      hint.className = 'hint bad';
+      hint.textContent = 'This browser has no Float on top. Use Chrome or Edge, or click Popup window.';
+      return;
+    }
+    const s = SIZES.find(x => x.id === size);
+    try {
+      if (pipWin && !pipWin.closed) pipWin.close();
+      pipWin = await documentPictureInPicture.requestWindow({ width: s.w, height: s.h });
+      const d = pipWin.document;
+      d.title = 'TubeFloat';
+      const st = d.createElement('style');
+      st.textContent = 'html,body{margin:0;height:100%;background:#000;overflow:hidden}iframe{position:fixed;inset:0;width:100%;height:100%;border:0}';
+      d.head.appendChild(st);
+      // Load our own player page so YouTube sees a real http://localhost referrer.
+      const f = d.createElement('iframe');
+      f.src = playerUrl(current);
+      f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+      d.body.appendChild(f);
+      remember(input.value.trim());
+    } catch (e) {
+      hint.className = 'hint bad'; hint.textContent = 'Could not open the floating window: ' + e.message;
+    }
+  }
+
+  function popup() {
+    if (!current) return;
+    const s = SIZES.find(x => x.id === size);
+    const left = screen.availWidth - s.w - 24, top = screen.availHeight - s.h - 48;
+    const w = window.open(playerUrl(current), 'tubefloat', `popup=yes,width=${s.w},height=${s.h},left=${left},top=${top}`);
+    if (!w) { hint.className = 'hint bad'; hint.textContent = 'Popup blocked. Allow popups for this page and try again.'; return; }
+    w.focus();
+    remember(input.value.trim());
+  }
+
+  input.addEventListener('input', update);
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') floatOnTop(); });
+  pipBtn.onclick = floatOnTop;
+  popBtn.onclick = popup;
+  if (!('documentPictureInPicture' in window)) pipBtn.title = 'Needs Chrome or Edge 116+';
+  renderSizes(); renderRecent(); update();
+
+  if (location.protocol === 'file:') {
+    hint.className = 'hint bad';
+    hint.textContent = 'Open this with start.bat. YouTube blocks videos on pages opened as local files.';
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TubeFloat</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+  .msg { color: #aaa; font: 14px system-ui, sans-serif; display: grid; place-items: center; height: 100%; text-align: center; padding: 16px; box-sizing: border-box; }
+</style>
+</head>
+<body>
+<script>
+  // Video-only page: fills the whole window with the YouTube player, nothing else.
+  const p = new URLSearchParams(location.search);
+  const v = p.get('v'), list = p.get('list'), start = p.get('t');
+  const q = new URLSearchParams({ autoplay: '1', playsinline: '1', rel: '0', modestbranding: '1', origin: location.origin });
+  if (start) q.set('start', start);
+  let src = null;
+  if (v) { if (list) q.set('list', list); src = `https://www.youtube.com/embed/${encodeURIComponent(v)}?${q}`; }
+  else if (list) { q.set('list', list); src = `https://www.youtube.com/embed/videoseries?${q}`; }
+
+  if (src) {
+    const f = document.createElement('iframe');
+    f.src = src;
+    f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+    f.allowFullscreen = true;
+    f.referrerPolicy = 'strict-origin-when-cross-origin';
+    document.body.appendChild(f);
+    document.title = 'TubeFloat';
+  } else {
+    document.body.innerHTML = '<div class="msg">No video. Open TubeFloat and paste a YouTube link.</div>';
+  }
+</script>
+</body>
+</html>
